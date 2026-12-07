@@ -27,7 +27,14 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # Both build the same universal app. Two runner kinds because the arm64
+    # pool is often out of capacity and leaves a job unassigned; whichever
+    # gets a machine leaves a .dmg.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +86,7 @@ jobs:
         run: python3 .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
       - uses: actions/upload-artifact@v4
         with:
-          name: LoLProxChat-macOS-${{ github.sha }}
+          name: LoLProxChat-macOS-${{ github.sha }}-${{ matrix.runner }}
           path: out/*.dmg
           if-no-files-found: error
           retention-days: 30
