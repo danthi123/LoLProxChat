@@ -42,9 +42,14 @@ jobs:
         # needs the built frontend too.
         run: npm run build:prod
       - name: Test (Rust, native arch)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cargo test --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/logs/macos-test.log"
       - name: Build app (universal)
-        run: npx tauri build --target universal-apple-darwin --bundles app
+        run: |
+          set -o pipefail
+          npx tauri build --target universal-apple-darwin --bundles app 2>&1 | tee "$RUNNER_TEMP/logs/macos-build.log"
       - name: Package .dmg
         # hdiutil directly rather than Tauri's dmg bundler, whose Finder
         # scripting is unreliable on CI runners.
@@ -63,6 +68,10 @@ jobs:
           hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
             "out/LoLProxChat_${version}_macOS_universal.dmg"
           ls -l out
+      - name: Report errors as annotations
+        # The logs need a signed-in reader; annotations are public.
+        if: failure()
+        run: python3 .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
       - uses: actions/upload-artifact@v4
         with:
           name: LoLProxChat-macOS-${{ github.sha }}
@@ -87,6 +96,17 @@ jobs:
       - name: Build frontend
         run: npm run build:prod
       - name: Check
-        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cargo check --manifest-path src-tauri/Cargo.toml --all-targets 2>&1 | tee "$RUNNER_TEMP/logs/windows-check.log"
       - name: Test
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/logs/windows-test.log"
+      - name: Report errors as annotations
+        if: failure()
+        shell: bash
+        run: python .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
