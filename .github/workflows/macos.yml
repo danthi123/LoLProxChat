@@ -79,9 +79,25 @@ jobs:
         # The logs need a signed-in reader; annotations are public.
         if: failure()
         run: python3 .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
-      - uses: actions/upload-artifact@v4
+      # GitHub's artifact service sometimes times out; a second try a minute
+      # later saves rebuilding the app.
+      - name: Upload .dmg
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: LoLProxChat-macOS-${{ github.sha }}-${{ matrix.runner }}
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+      - name: Wait before retrying the upload
+        if: steps.upload.outcome == 'failure'
+        run: sleep 60
+      - name: Upload .dmg (retry)
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoLProxChat-macOS-${{ github.sha }}-${{ matrix.runner }}-retry
           path: out/*.dmg
           if-no-files-found: error
           retention-days: 30
