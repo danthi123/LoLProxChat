@@ -1,7 +1,7 @@
 name: macOS build
 
-# Builds the macOS app (one universal .app for Apple Silicon and Intel) and
-# leaves it as a .dmg in the run's artifacts. Nothing is published: download
+# Builds the macOS app for Apple Silicon (M1 and later) and leaves it as a
+# .dmg in the run's artifacts. Nothing is published: download
 # the artifact from the run's Summary page and install it by hand.
 #
 # The app is ad-hoc signed, not notarized (that needs a paid Apple Developer
@@ -27,9 +27,9 @@ concurrency:
 
 jobs:
   macos:
-    # Both build the same universal app. Two runner kinds because the arm64
-    # pool is often out of capacity and leaves a job unassigned; whichever
-    # gets a machine leaves a .dmg.
+    # Both build the same Apple Silicon app (the Intel one cross-compiles).
+    # Two runner kinds because the arm64 pool is often out of capacity and
+    # leaves a job unassigned; whichever gets a machine leaves a .dmg.
     strategy:
       fail-fast: false
       matrix:
@@ -44,30 +44,25 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - run: npm ci
-      - name: Build frontend
-        # generate_context!() reads ../dist at compile time, so cargo test
-        # needs the built frontend too.
-        run: npm run build:prod
-      - name: Test (Rust, native arch)
+      # One release compile only: no separate test build here (the shared
+      # code is tested in windows-check) and the frontend is built by
+      # tauri's beforeBuildCommand.
+      - name: Build app (Apple Silicon)
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/logs"
-          cargo test --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/logs/macos-test.log"
-      - name: Build app (universal)
-        run: |
-          set -o pipefail
-          npx tauri build --target universal-apple-darwin --bundles app 2>&1 | tee "$RUNNER_TEMP/logs/macos-build.log"
+          npx tauri build --target aarch64-apple-darwin --bundles app 2>&1 | tee "$RUNNER_TEMP/logs/macos-build.log"
       - name: Package .dmg
         # hdiutil directly rather than Tauri's dmg bundler, whose Finder
         # scripting is unreliable on CI runners.
         run: |
           set -euo pipefail
-          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/LoLProxChat.app"
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/LoLProxChat.app"
           test -d "$app"
           codesign --verify --deep --verbose=2 "$app" || true
           lipo -info "$app/Contents/MacOS/"* || true
@@ -78,7 +73,7 @@ jobs:
           ln -s /Applications "$stage/Applications"
           mkdir -p out
           hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
-            "out/LoLProxChat_${version}_macOS_universal.dmg"
+            "out/LoLProxChat_${version}_macOS_apple-silicon.dmg"
           ls -l out
       - name: Report errors as annotations
         # The logs need a signed-in reader; annotations are public.
