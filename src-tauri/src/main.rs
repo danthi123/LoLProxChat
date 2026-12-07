@@ -4,18 +4,30 @@ mod audio_out;
 mod capture;
 mod game_bundle;
 mod game_window;
+#[cfg(windows)]
+mod global_keys;
+#[cfg(target_os = "macos")]
+#[path = "global_keys_macos.rs"]
 mod global_keys;
 mod key_decision;
 mod lcu;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+mod macos_app;
+#[cfg(windows)]
 mod mic_permission;
 mod updater;
 
 use capture::CaptureState;
 use std::fs::File;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::Manager;
+
+/// The app handle, for logging from code that is not handed one.
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 /// Holds the open log file. Written to only when the frontend's Debug toggle
 /// is on (the TS logging layer batches console calls into append_log_lines).
@@ -36,16 +48,26 @@ fn append_log_lines(state: tauri::State<LogFile>, lines: Vec<String>) {
     write_log_lines(&state, &lines);
 }
 
-/// Open the directory that holds the rolling debug log in Explorer so the
-/// user can grab the file and attach it to a GitHub issue.
+/// Open the directory that holds the rolling debug log in Explorer (Finder on
+/// macOS) so the user can grab the file and attach it to a GitHub issue.
 #[tauri::command]
 fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
+    open_log_dir(&app)
+}
+
+/// `open_log_folder` for Rust callers (the macOS menu-bar menu). A separate
+/// function because a `#[tauri::command]` cannot be `pub` in the crate root.
+pub(crate) fn open_log_dir(app: &tauri::AppHandle) -> Result<(), String> {
     let dir = app
         .path()
         .app_local_data_dir()
         .map_err(|e| e.to_string())?;
     let _ = std::fs::create_dir_all(&dir);
-    std::process::Command::new("explorer")
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(not(windows))]
+    let opener = "open";
+    std::process::Command::new(opener)
         .arg(&dir)
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -82,9 +104,18 @@ pub(crate) fn rust_log<S: AsRef<str>>(app: &tauri::AppHandle, msg: S) {
     game_bundle::tee(std::slice::from_ref(&line));
 }
 
+/// `rust_log` for code with no `AppHandle` at hand (capture workers). A no-op
+/// before setup has run.
+#[allow(dead_code)]
+pub(crate) fn rust_log_global<S: AsRef<str>>(msg: S) {
+    if let Some(app) = APP_HANDLE.get() {
+        rust_log(app, msg);
+    }
+}
+
 // Hit-test box (in window-local px) for which clicks the overlay (panel)
 // should actually receive — everything else passes through to the game.
-static PANEL_HIT_RECT: Mutex<(i32, i32)> = Mutex::new((240, 400));
+pub(crate) static PANEL_HIT_RECT: Mutex<(i32, i32)> = Mutex::new((240, 400));
 
 /// JS calls this whenever the panel resizes (settings expand, collapse, etc).
 #[tauri::command]
@@ -141,9 +172,15 @@ fn hide_scanner(app: tauri::AppHandle) {
     }
 }
 
+/// macOS has no tool-window style to set: the helper windows are already left
+/// out of the Dock and the app switcher (see `macos/overlay.rs`).
+#[cfg(not(windows))]
+fn make_tool_window(_window: &tauri::WebviewWindow) {}
+
 /// Marks a helper window (scanner, speaking overlay) as a tool window: OBS's
 /// window lists and Alt+Tab leave those out, so a streamer picking lolproxchat.exe
 /// in "Application Audio Capture" sees only the panel, "[lolproxchat.exe]: LoLProxChat".
+#[cfg(windows)]
 fn make_tool_window(window: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -194,6 +231,8 @@ fn main() {
             file: Mutex::new(None),
         })
         .setup(|app| {
+            let _ = APP_HANDLE.set(app.handle().clone());
+
             // Open the log file once at startup (truncated each session).
             // The TS layer only writes to it while Debug is on.
             if let Ok(dir) = app.path().app_local_data_dir() {
@@ -249,9 +288,18 @@ fn main() {
             let unfinished = game_bundle::unfinished(&recover_handle);
             std::thread::spawn(move || game_bundle::recover(&recover_handle, unfinished));
 
+            #[cfg(windows)]
             for webview in app.webview_windows().values() {
                 mic_permission::allow_microphone(webview);
             }
+
+            // macOS: wry grants the page's microphone request itself; macOS
+            // asks the user once (Info.plist carries the reason). The rest of
+            // the platform setup — no Dock icon, a menu-bar icon to quit from,
+            // windows kept above the game, the Screen Recording request — is
+            // in macos_app::setup.
+            #[cfg(target_os = "macos")]
+            macos_app::setup(app)?;
 
             let Some(window) = app.get_webview_window("overlay") else {
                 return Ok(());
@@ -276,13 +324,19 @@ fn main() {
             // flips it off only when the cursor is over the panel hit-rect.
             let _ = window.set_ignore_cursor_events(true);
 
+            #[cfg(target_os = "macos")]
+            macos_app::spawn_click_through_loop(app.handle().clone(), window.clone());
+
             // Stash the HWND as an integer — the windows::HWND type wraps a raw
             // pointer that isn't Send, so we can't hold it across an await.
+            #[cfg(windows)]
             let hwnd_addr: isize = match window.hwnd() {
                 Ok(h) => h.0 as isize,
                 Err(_) => return Ok(()),
             };
+            #[cfg(windows)]
             let window_for_loop = window.clone();
+            #[cfg(windows)]
             tauri::async_runtime::spawn(async move {
                 use windows::Win32::Foundation::{HWND, POINT, RECT};
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};

@@ -1,0 +1,11 @@
+{
+  "identifier": "com.proxchat.lolproxchat",
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "entitlements": "Entitlements.plist"
+    }
+  }
+}

@@ -119,7 +119,7 @@ export function defaultDeps(): OrchestratorDeps {
 
 /** Panel status while the session runs listening only. */
 export const STATUS_MIC_BLOCKED =
-  'Microphone blocked — listening only. Check Windows microphone privacy settings';
+  'Microphone blocked — listening only. Check the system microphone privacy settings';
 
 /**
  * A shared RESET is acted on at most once per this long. The server already
