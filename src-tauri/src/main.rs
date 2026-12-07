@@ -51,7 +51,13 @@ fn append_log_lines(state: tauri::State<LogFile>, lines: Vec<String>) {
 /// Open the directory that holds the rolling debug log in Explorer (Finder on
 /// macOS) so the user can grab the file and attach it to a GitHub issue.
 #[tauri::command]
-pub(crate) fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
+fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
+    open_log_dir(&app)
+}
+
+/// `open_log_folder` for Rust callers (the macOS menu-bar menu). A separate
+/// function because a `#[tauri::command]` cannot be `pub` in the crate root.
+pub(crate) fn open_log_dir(app: &tauri::AppHandle) -> Result<(), String> {
     let dir = app
         .path()
         .app_local_data_dir()

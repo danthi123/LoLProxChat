@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# A new push supersedes the run before it.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     runs-on: macos-latest

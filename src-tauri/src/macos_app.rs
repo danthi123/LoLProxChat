@@ -5,7 +5,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 use crate::macos;
-use crate::{open_log_folder, rust_log, PANEL_HIT_RECT};
+use crate::{open_log_dir, rust_log, PANEL_HIT_RECT};
 
 /// Platform setup, run from Tauri's `setup` on the main thread.
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -33,7 +33,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "logs" => {
-                let _ = open_log_folder(app.clone());
+                let _ = open_log_dir(app);
             }
             "quit" => app.exit(0),
             _ => {}
