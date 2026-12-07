@@ -15,22 +15,34 @@
 //! read, no injection, and the rect never leaves the machine.
 
 use std::sync::Mutex;
+#[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, POINT, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId,
     IsIconic, IsWindowVisible, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
+/// Whether the League game is the application in front (macOS).
+#[cfg(target_os = "macos")]
+pub fn league_is_foreground() -> bool {
+    crate::macos::window::game_is_frontmost()
+}
+
 /// Whether the League game window is the one in front — the Debug bundle's
 /// minimap snapshots are a screen capture, and with anything else in front
 /// they would be a picture of that instead.
+#[cfg(windows)]
 pub fn league_is_foreground() -> bool {
     let class: Vec<u16> = GAME_WINDOW_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
@@ -39,6 +51,7 @@ pub fn league_is_foreground() -> bool {
     }
 }
 
+#[cfg(windows)]
 /// The game client's window class. The League *client* (store, lobby, champ
 /// select) is a different process and class — `LeagueClientUx.exe` / RCLIENT —
 /// so this can never match it, which is what keeps the lookup safe to run
@@ -106,6 +119,34 @@ impl Located {
     }
 }
 
+/// macOS: the largest on-screen window owned by the League game process (see
+/// `macos/window.rs`), converted to physical pixels. Also fixes the
+/// points->pixels factor every later conversion uses to that of the game's
+/// display.
+#[cfg(target_os = "macos")]
+unsafe fn locate_game_window() -> Located {
+    use crate::macos::{display, window};
+    let Some(game) = window::find_game_window() else {
+        return Located::failed(
+            "no League game window on screen (League not in a game, minimized, or on another Space?)"
+                .to_string(),
+        );
+    };
+    let scale = display::display_for(game.window.bounds)
+        .map(|d| d.scale)
+        .unwrap_or_else(|| display::main_display().scale);
+    display::set_active_scale(scale);
+    let (x, y, width, height) = display::to_physical(game.window.bounds, scale);
+    Located {
+        rect: Some(Rect { x, y, width, height }),
+        matched_by: Some("process".to_string()),
+        window_title: game.window.title,
+        process_name: game.process,
+        error: None,
+    }
+}
+
+#[cfg(windows)]
 unsafe fn locate_game_window() -> Located {
     let class: Vec<u16> = GAME_WINDOW_CLASS
         .encode_utf16()
@@ -177,6 +218,7 @@ unsafe fn locate_game_window() -> Located {
     }
 }
 
+#[cfg(windows)]
 unsafe fn window_title(hwnd: HWND) -> Option<String> {
     let mut buf = [0u16; 256];
     let len = GetWindowTextW(hwnd, &mut buf);
@@ -186,6 +228,7 @@ unsafe fn window_title(hwnd: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
+#[cfg(windows)]
 unsafe fn process_name(hwnd: HWND) -> Option<String> {
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -210,6 +253,7 @@ unsafe fn process_name(hwnd: HWND) -> Option<String> {
 }
 
 /// Last path segment of a Win32 image path (`C:\...\League of Legends.exe`).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn exe_file_name(full_path: &str) -> String {
     full_path
         .rsplit(|c| c == '\\' || c == '/')
@@ -218,6 +262,25 @@ fn exe_file_name(full_path: &str) -> String {
         .to_string()
 }
 
+#[cfg(target_os = "macos")]
+fn physical(r: (i32, i32, i32, i32)) -> Rect {
+    Rect { x: r.0, y: r.1, width: r.2, height: r.3 }
+}
+
+#[cfg(target_os = "macos")]
+fn virtual_screen_rect() -> Rect {
+    use crate::macos::display;
+    physical(display::to_physical(display::virtual_bounds(), display::active_scale()))
+}
+
+/// The main display (the one with the menu bar), whose top-left is the origin.
+#[cfg(target_os = "macos")]
+fn primary_screen_rect() -> Rect {
+    use crate::macos::display;
+    physical(display::to_physical(display::main_display().bounds, display::active_scale()))
+}
+
+#[cfg(windows)]
 fn virtual_screen_rect() -> Rect {
     unsafe {
         Rect {
@@ -229,6 +292,7 @@ fn virtual_screen_rect() -> Rect {
     }
 }
 
+#[cfg(windows)]
 fn primary_screen_rect() -> Rect {
     unsafe {
         Rect {

@@ -1,0 +1,92 @@
+name: macOS build
+
+# Builds the macOS app (one universal .app for Apple Silicon and Intel) and
+# leaves it as a .dmg in the run's artifacts. Nothing is published: download
+# the artifact from the run's Summary page and install it by hand.
+#
+# The app is ad-hoc signed, not notarized (that needs a paid Apple Developer
+# account), so macOS blocks the first launch. Clear the download quarantine with
+#   xattr -dr com.apple.quarantine /Applications/LoLProxChat.app
+# or allow it in System Settings -> Privacy & Security -> "Open Anyway".
+#
+# The second job compiles and tests the crate on Windows, so a change made for
+# the Mac port cannot quietly break the Windows build.
+
+on:
+  push:
+    branches: [macos-port, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build frontend
+        # generate_context!() reads ../dist at compile time, so cargo test
+        # needs the built frontend too.
+        run: npm run build:prod
+      - name: Test (Rust, native arch)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Build app (universal)
+        run: npx tauri build --target universal-apple-darwin --bundles app
+      - name: Package .dmg
+        # hdiutil directly rather than Tauri's dmg bundler, whose Finder
+        # scripting is unreliable on CI runners.
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/LoLProxChat.app"
+          test -d "$app"
+          codesign --verify --deep --verbose=2 "$app" || true
+          lipo -info "$app/Contents/MacOS/"* || true
+          version=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p out
+          hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
+            "out/LoLProxChat_${version}_macOS_universal.dmg"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LoLProxChat-macOS-${{ github.sha }}
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build frontend
+        run: npm run build:prod
+      - name: Check
+        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml

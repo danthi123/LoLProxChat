@@ -9,6 +9,7 @@
     "beforeDevCommand": "npm run build"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "overlay",
