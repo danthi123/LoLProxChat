@@ -136,7 +136,8 @@ jobs:
           ls -l assets
           exe=assets/lolproxchat.exe
           dmg=$(ls assets/*.dmg)
-          test -f "$exe" && test -f "$dmg"
+          test -f "$exe"
+          test -f "$dmg"
           echo "exe=$exe" >> "$GITHUB_OUTPUT"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
           echo "dmg_name=$(basename "$dmg")" >> "$GITHUB_OUTPUT"
@@ -163,8 +164,11 @@ jobs:
             exit 0
           fi
           submit() { # $1 = file, $2 = sha256, $3 = output name
-            if curl -sSf --max-time 180 -H "x-apikey: $VT_API_KEY" \
-                 -F "file=@$1" https://www.virustotal.com/api/v3/files > /dev/null; then
+            # The header goes in through a curl config on stdin (printf is a
+            # builtin), so the key never appears in a process's argv.
+            if printf 'header = "x-apikey: %s"\n' "$VT_API_KEY" \
+                 | curl -K - -sSf --max-time 180 -F "file=@$1" \
+                     https://www.virustotal.com/api/v3/files > /dev/null; then
               echo "Submitted $1 to VirusTotal"
               echo "$3=https://www.virustotal.com/gui/file/$2" >> "$GITHUB_OUTPUT"
             else
