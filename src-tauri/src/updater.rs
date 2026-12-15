@@ -80,6 +80,14 @@ pub async fn check_for_update() -> Result<UpdateInfo, String> {
         })
     };
     let download_url = pick_named("lolproxchat.exe").or_else(pick_any_exe);
+    // macOS: no self-update. The release asset is the Windows exe, and writing
+    // it into the .app bundle would break the bundle's signature. Updates on a
+    // Mac are installed by hand, so never offer one.
+    #[cfg(target_os = "macos")]
+    let download_url: Option<String> = {
+        let _ = download_url;
+        None
+    };
 
     let notes = json["body"].as_str().map(String::from);
 

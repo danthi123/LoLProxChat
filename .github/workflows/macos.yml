@@ -1,0 +1,135 @@
+name: macOS build
+
+# Builds the macOS app for Apple Silicon (M1 and later) and leaves it as a
+# .dmg in the run's artifacts. Nothing is published: download
+# the artifact from the run's Summary page and install it by hand.
+#
+# The app is ad-hoc signed, not notarized (that needs a paid Apple Developer
+# account), so macOS blocks the first launch. Clear the download quarantine with
+#   xattr -dr com.apple.quarantine /Applications/LoLProxChat.app
+# or allow it in System Settings -> Privacy & Security -> "Open Anyway".
+#
+# The second job compiles and tests the crate on Windows, so a change made for
+# the Mac port cannot quietly break the Windows build.
+
+on:
+  push:
+    branches: [macos-port, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push supersedes the run before it.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    # Both build the same Apple Silicon app (the Intel one cross-compiles).
+    # Two runner kinds because the arm64 pool is often out of capacity and
+    # leaves a job unassigned; whichever gets a machine leaves a .dmg.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # One release compile only: no separate test build here (the shared
+      # code is tested in windows-check) and the frontend is built by
+      # tauri's beforeBuildCommand.
+      - name: Build app (Apple Silicon)
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          npx tauri build --target aarch64-apple-darwin --bundles app 2>&1 | tee "$RUNNER_TEMP/logs/macos-build.log"
+      - name: Package .dmg
+        # hdiutil directly rather than Tauri's dmg bundler, whose Finder
+        # scripting is unreliable on CI runners.
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/LoLProxChat.app"
+          test -d "$app"
+          codesign --verify --deep --verbose=2 "$app" || true
+          lipo -info "$app/Contents/MacOS/"* || true
+          version=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p out
+          hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
+            "out/LoLProxChat_${version}_macOS_apple-silicon.dmg"
+          ls -l out
+      - name: Report errors as annotations
+        # The logs need a signed-in reader; annotations are public.
+        if: failure()
+        run: python3 .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
+      # GitHub's artifact service sometimes times out; a second try a minute
+      # later saves rebuilding the app.
+      - name: Upload .dmg
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoLProxChat-macOS-${{ github.sha }}-${{ matrix.runner }}
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+      - name: Wait before retrying the upload
+        if: steps.upload.outcome == 'failure'
+        run: sleep 60
+      - name: Upload .dmg (retry)
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoLProxChat-macOS-${{ github.sha }}-${{ matrix.runner }}-retry
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build frontend
+        run: npm run build:prod
+      - name: Check
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cargo check --manifest-path src-tauri/Cargo.toml --all-targets 2>&1 | tee "$RUNNER_TEMP/logs/windows-check.log"
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/logs/windows-test.log"
+      - name: Report errors as annotations
+        if: failure()
+        shell: bash
+        run: python .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log

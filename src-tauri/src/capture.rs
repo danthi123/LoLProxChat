@@ -1,8 +1,11 @@
 use std::sync::Mutex;
 use tauri::ipc::Response;
 use tauri::State;
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
@@ -37,8 +40,9 @@ pub fn set_capture_bounds(state: State<CaptureState>, bounds: CaptureBounds) {
     *lock_bounds(&state.bounds) = Some(bounds);
 }
 
-/// Capture the configured screen region with Win32 GDI BitBlt.
-/// Returns the raw frame described by HEADER_LEN.
+/// Capture the configured screen region (Win32 GDI BitBlt on Windows; Core
+/// Graphics / ScreenCaptureKit on macOS). Returns the raw frame described by
+/// HEADER_LEN.
 #[tauri::command]
 pub async fn capture_minimap(state: State<'_, CaptureState>) -> Result<Response, String> {
     let bounds = bounds_snapshot(&state.bounds)?;
@@ -102,7 +106,8 @@ fn capture_frame(bounds: &CaptureBounds) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// GDI hands back BGRA with an undefined 4th byte. ImageData wants RGBA, and
+/// GDI (and the macOS capture, which matches it) hands back BGRA with an
+/// undefined 4th byte. ImageData wants RGBA, and
 /// the classifier's putImageData -> drawImage round trip premultiplies, so an
 /// alpha of 0 would zero out every channel it reads.
 fn bgra_to_rgba_in_place(px: &mut [u8]) {
@@ -112,8 +117,48 @@ fn bgra_to_rgba_in_place(px: &mut [u8]) {
     }
 }
 
+/// Capture a region of the screen into `dst` (exactly width * height * 4
+/// bytes) as top-down BGRA, on macOS. See `macos/capture.rs`; the method it
+/// used and the size the OS returned are logged whenever they change.
+#[cfg(target_os = "macos")]
+fn capture_screen_region_into(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    dst: &mut [u8],
+) -> Result<(), String> {
+    static LAST_NOTE: Mutex<Option<String>> = Mutex::new(None);
+    static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+    let result = crate::macos::capture::capture_bgra(x, y, width, height, dst);
+    let (line, slot) = match &result {
+        Ok(note) => (
+            format!(
+                "capture: {} returned {}x{} for {}x{} px at ({},{}), scale {}",
+                note.method,
+                note.image_width,
+                note.image_height,
+                width,
+                height,
+                x,
+                y,
+                crate::macos::display::active_scale()
+            ),
+            &LAST_NOTE,
+        ),
+        Err(e) => (format!("capture: failed: {e}"), &LAST_ERROR),
+    };
+    let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() != Some(line.as_str()) {
+        crate::rust_log_global(&line);
+        *last = Some(line);
+    }
+    result.map(|_| ())
+}
+
 /// Capture a region of the screen using Win32 GDI into `dst`, which must hold
 /// exactly width * height * 4 bytes. Writes top-down BGRA.
+#[cfg(windows)]
 fn capture_screen_region_into(
     x: i32,
     y: i32,
@@ -195,9 +240,17 @@ fn capture_screen_region_into(
     }
 }
 
+/// (x, y, width, height) of every display together, in physical pixels.
+#[cfg(target_os = "macos")]
+fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
+    use crate::macos::display;
+    display::to_physical(display::virtual_bounds(), display::active_scale())
+}
+
 /// (x, y, width, height) of the virtual screen — the union of every monitor.
 /// Origin is the primary monitor's top-left, so x/y are negative when a display
 /// sits left of / above it.
+#[cfg(windows)]
 fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
     unsafe {
         (
