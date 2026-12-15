@@ -62,12 +62,31 @@ fn player_list_states(list: &serde_json::Value) -> Vec<LivePlayerState> {
 }
 
 /// Common install locations, tried when no LeagueClient process is visible.
+#[cfg(not(target_os = "macos"))]
 const DEFAULT_INSTALL_PATHS: [&str; 4] = [
     r"C:\Riot Games\League of Legends",
     r"D:\Riot Games\League of Legends",
     r"C:\Program Files\Riot Games\League of Legends",
     r"C:\Program Files (x86)\Riot Games\League of Legends",
 ];
+
+/// On macOS the install is an app bundle, and everything the app reads (the
+/// `lockfile`, `Config/game.cfg`) lives in its `Contents/LoL` folder.
+#[cfg(target_os = "macos")]
+const DEFAULT_INSTALL_PATHS: [&str; 1] = ["/Applications/League of Legends.app/Contents/LoL"];
+
+/// Every default location, plus (on macOS) the per-user Applications folder.
+fn default_install_candidates() -> Vec<PathBuf> {
+    #[allow(unused_mut)]
+    let mut out: Vec<PathBuf> = DEFAULT_INSTALL_PATHS.iter().map(PathBuf::from).collect();
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        out.push(
+            PathBuf::from(home).join("Applications/League of Legends.app/Contents/LoL"),
+        );
+    }
+    out
+}
 
 /// Enumerating the whole process table costs tens of milliseconds on a machine
 /// that is also running League and a 30 FPS capture loop, so a rescan is only
@@ -111,7 +130,26 @@ fn log_install_dir(branch: &str, dir: Option<&Path>) {
 /// when accepting a scan result and when re-validating a cached one, so a
 /// directory can never be accepted by one and rejected by the other.
 fn looks_like_install_dir(dir: &Path) -> bool {
-    dir.join("lockfile").exists() || dir.join("LeagueClient.exe").exists()
+    dir.join("lockfile").exists()
+        || dir.join("LeagueClient.exe").exists()
+        // macOS: the client is a nested bundle inside Contents/LoL.
+        || dir.join("LeagueClient.app").exists()
+}
+
+/// The install directory a LeagueClient executable belongs to.
+///
+/// On Windows the exe sits directly in the install folder. On macOS it is
+/// nested several bundles deep (`.../Contents/LoL/LeagueClient.app/Contents/
+/// MacOS/LeagueClient`), so the folder is the nearest ancestor that looks like
+/// an install; the exe's own parent is kept as the last resort.
+fn install_dir_for_exe(exe: &Path) -> Option<PathBuf> {
+    let parent = exe.parent()?;
+    if cfg!(target_os = "macos") {
+        if let Some(found) = parent.ancestors().find(|d| looks_like_install_dir(d)) {
+            return Some(found.to_path_buf());
+        }
+    }
+    Some(parent.to_path_buf())
 }
 
 fn first_install_dir_in(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -137,9 +175,9 @@ fn scan_for_league_dir() -> Option<PathBuf> {
     for proc in sys.processes().values() {
         let name = proc.name().to_string_lossy();
         if name.contains("LeagueClient") {
-            if let Some(parent) = proc.exe().and_then(|exe| exe.parent()) {
-                log_install_dir("process exe", Some(parent));
-                return Some(parent.to_path_buf());
+            if let Some(dir) = proc.exe().and_then(install_dir_for_exe) {
+                log_install_dir("process exe", Some(&dir));
+                return Some(dir);
             }
             if let Some(cwd) = proc.cwd() {
                 log_install_dir("process cwd", Some(cwd));
@@ -154,7 +192,7 @@ fn scan_for_league_dir() -> Option<PathBuf> {
 
     // No running process — try common defaults. Used during transient process
     // states or when sysinfo can't read the exe path due to permissions.
-    let candidates: Vec<PathBuf> = DEFAULT_INSTALL_PATHS.iter().map(PathBuf::from).collect();
+    let candidates = default_install_candidates();
     let found = first_install_dir_in(&candidates);
     log_install_dir("defaults", found.as_deref());
     found

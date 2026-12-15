@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged by the Tauri CLI into the macOS app bundle; ignored on Windows. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>LoLProxChat sends your voice to the players near you in your League game.</string>
+	<!-- Menu-bar app: no Dock icon, quit from the tray icon. -->
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>

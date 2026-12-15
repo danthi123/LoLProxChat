@@ -1,0 +1,86 @@
+name: macOS build
+
+# Builds the macOS app for Apple Silicon (M1 and later) and leaves it as a
+# .dmg in the run's artifacts. Nothing is published: download
+# the artifact from the run's Summary page and install it by hand.
+#
+# The app is ad-hoc signed, not notarized (that needs a paid Apple Developer
+# account), so macOS blocks the first launch. Clear the download quarantine with
+#   xattr -dr com.apple.quarantine /Applications/LoLProxChat.app
+# or allow it in System Settings -> Privacy & Security -> "Open Anyway".
+#
+# Runs on PRs that touch the native code or the build, so a change cannot
+# quietly break the Mac build; ci.yml's `rust` job covers Windows. Releases are
+# built by release.yml, not here.
+
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push supersedes the run before it.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # One release compile only: no separate test build here (the shared
+      # code is tested by ci.yml's rust job) and the frontend is built by
+      # tauri's beforeBuildCommand.
+      - name: Build app (Apple Silicon)
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          npx tauri build --target aarch64-apple-darwin --bundles app 2>&1 | tee "$RUNNER_TEMP/logs/macos-build.log"
+      - name: Package .dmg
+        # hdiutil directly rather than Tauri's dmg bundler, whose Finder
+        # scripting is unreliable on CI runners.
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/LoLProxChat.app"
+          test -d "$app"
+          codesign --verify --deep --verbose=2 "$app" || true
+          lipo -info "$app/Contents/MacOS/"* || true
+          version=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p out
+          hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
+            "out/LoLProxChat_${version}_macOS_apple-silicon.dmg"
+          ls -l out
+      - name: Report errors as annotations
+        # The logs need a signed-in reader; annotations are public.
+        if: failure()
+        run: python3 .github/scripts/annotate-errors.py "$RUNNER_TEMP"/logs/*.log
+      - name: Upload .dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoLProxChat-macOS-${{ github.sha }}
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 14
