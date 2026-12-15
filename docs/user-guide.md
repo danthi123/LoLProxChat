@@ -29,8 +29,8 @@ Each player row has:
 
 | Setting | What it does |
 |---|---|
-| **Language** | The panel's language: English or Español. Applies immediately and persists. On first launch it follows your Windows display language (Spanish if Windows is in Spanish, English otherwise). |
-| **Input Device** | Which microphone to use. "Default" follows Windows' default communications device. Selection persists across launches. Switching mid-game swaps the source in place — no peer reconnection needed. |
+| **Language** | The panel's language: English or Español. Applies immediately and persists. On first launch it follows your system's display language (Spanish if it is set to Spanish, English otherwise). |
+| **Input Device** | Which microphone to use. "Default" follows the system's default input device (on Windows, the default communications device). Selection persists across launches. Switching mid-game swaps the source in place — no peer reconnection needed. |
 | **Output Device** | Which speaker / headset to send voice to. Same persistence behavior. |
 | **Input Mode** | "Always Open" (default) — mic is always live unless self-muted. "Push to Talk" — hold the bound PTT key (default: the key left of 1) to transmit; it works while League has focus. |
 | **PTT Key** | The push-to-talk key. Default: the key left of 1 — ` on US keyboards, º on Spanish ones (until v0.5.16 it was Caps Lock; a key you chose yourself is kept). The key is only watched in Push to Talk mode, so in Always Open it types normally. If you bind Caps Lock, its LED is flipped back on each press so it doesn't toggle. Click the button to capture a new key; the app rejects common LoL bindings (Q/W/E/R/D/F/B/P) and modifier-only keys. |

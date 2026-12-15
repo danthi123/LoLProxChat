@@ -325,6 +325,10 @@ async function runUpdateCheck(triggeredByUser: boolean): Promise<void> {
       setUpdateStatus('update.available', { version: String(info.latest_version) });
       await downloadAndApply(info.download_url);
       // If apply succeeds, the process exits before we reach here
+    } else if (info.update_available) {
+      // No asset this build can apply itself (the macOS build never updates
+      // itself): say a newer version exists rather than "up to date".
+      setUpdateStatus('update.availableManual', { version: String(info.latest_version) });
     } else {
       if (triggeredByUser) setUpdateStatus('update.upToDate', { version: String(info.current_version) });
       else setUpdateStatus(null);

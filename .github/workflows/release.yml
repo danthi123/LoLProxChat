@@ -1,12 +1,17 @@
 name: Build + draft release
 
-# Builds the Windows client and creates a DRAFT GitHub Release with the
-# lolproxchat.exe asset, its SHA-256, and a VirusTotal scan link — the exe is
-# submitted to VT during the build (direct API call, key never touches a
-# third-party action), so the scan is reviewable in the draft before publish.
-# A human reviews and publishes the draft; publishing exposes the build to the
-# in-app updater (it reads releases/latest; drafts are invisible until published,
-# and the asset must be named exactly lolproxchat.exe).
+# Builds the Windows exe and the macOS (Apple Silicon) .dmg, then creates a
+# DRAFT GitHub Release with both, their SHA-256s, and VirusTotal scan links —
+# each file is submitted to VT during the run (direct API call, the key never
+# touches a third-party action), so the scans are reviewable in the draft before
+# publish. A human reviews and publishes the draft; publishing exposes the build
+# to the in-app updater (it reads releases/latest; drafts are invisible until
+# published, and the Windows asset must be named exactly lolproxchat.exe). The
+# macOS build never updates itself: it only tells the player a new version is
+# out.
+#
+# The draft needs both builds. If one fails, re-run the failed job: the draft is
+# only created once both have succeeded.
 #
 # Triggers (all GitHub-hosted, no secrets — PROXCHAT_SERVER defaults at build):
 #   - a version bump landing on main: Cargo.toml changes AND its version has no
@@ -50,113 +55,169 @@ jobs:
           echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
           echo "event=$event -> tag=$tag proceed=$proceed"
 
-  build:
+  build-windows:
     needs: gate
     if: needs.gate.outputs.proceed == 'true'
     runs-on: windows-latest
-    env:
-      TAG: ${{ needs.gate.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install npm deps
-        run: npm ci
-
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
       # Runs `npm run build:prod` (webpack) via beforeBuildCommand, then compiles
       # the binary. --no-bundle skips the MSI/NSIS installers; we ship the raw exe.
       - name: Build (tauri)
         run: npx tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: src-tauri/target/release/lolproxchat.exe
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Locate exe + compute SHA-256
-        id: artifact
-        shell: pwsh
+  build-macos:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: npm ci
+      # Ad-hoc signed, not notarized (see tauri.macos.conf.json and the README).
+      - name: Build app (tauri)
+        run: npx tauri build --target aarch64-apple-darwin --bundles app
+      - name: Package .dmg
+        # hdiutil directly rather than Tauri's dmg bundler, whose Finder
+        # scripting is unreliable on CI runners.
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
         run: |
-          $exe = "src-tauri/target/release/lolproxchat.exe"
-          if (-not (Test-Path $exe)) { Write-Error "exe not found at $exe"; exit 1 }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          "sha256=$hash"   >> $env:GITHUB_OUTPUT
-          "exe_path=$exe"  >> $env:GITHUB_OUTPUT
-          Write-Host "SHA-256: $hash"
+          set -euo pipefail
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/LoLProxChat.app"
+          test -d "$app"
+          codesign --verify --deep --verbose=2 "$app" || true
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p out
+          hdiutil create -volname "LoLProxChat" -srcfolder "$stage" -ov -format UDZO \
+            "out/LoLProxChat_${TAG#v}_macOS_apple-silicon.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [gate, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Hashes
+        id: hash
+        run: |
+          set -euo pipefail
+          ls -l assets
+          exe=assets/lolproxchat.exe
+          dmg=$(ls assets/*.dmg)
+          test -f "$exe" && test -f "$dmg"
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=$(basename "$dmg")" >> "$GITHUB_OUTPUT"
+          echo "exe_sha=$(sha256sum "$exe" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "dmg_sha=$(sha256sum "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Submit to VirusTotal
         id: vt
-        shell: pwsh
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
-          EXE: ${{ steps.artifact.outputs.exe_path }}
-          SHA256: ${{ steps.artifact.outputs.sha256 }}
+          EXE: ${{ steps.hash.outputs.exe }}
+          DMG: ${{ steps.hash.outputs.dmg }}
+          EXE_SHA: ${{ steps.hash.outputs.exe_sha }}
+          DMG_SHA: ${{ steps.hash.outputs.dmg_sha }}
         run: |
-          # Direct VT API call so the key never passes through a third-party action.
-          # Non-fatal: a VT hiccup must never block the release. The report lives at
-          # gui/file/<sha256> once VT has the upload (exe ~27MB, under VT's 32MB limit).
-          if (-not $env:VT_API_KEY) {
-            Write-Host "::warning::VT_API_KEY not set — skipping VirusTotal submission."
-            "url=" >> $env:GITHUB_OUTPUT
+          # Direct VT API call so the key never passes through a third-party
+          # action. Non-fatal: a VT hiccup must never block the release. A
+          # report lives at gui/file/<sha256> once VT has the upload (both
+          # files are under VT's 32 MB direct-upload limit).
+          echo "exe_url=" >> "$GITHUB_OUTPUT"
+          echo "dmg_url=" >> "$GITHUB_OUTPUT"
+          if [ -z "$VT_API_KEY" ]; then
+            echo "::warning::VT_API_KEY not set — skipping VirusTotal submission."
             exit 0
+          fi
+          submit() { # $1 = file, $2 = sha256, $3 = output name
+            if curl -sSf --max-time 180 -H "x-apikey: $VT_API_KEY" \
+                 -F "file=@$1" https://www.virustotal.com/api/v3/files > /dev/null; then
+              echo "Submitted $1 to VirusTotal"
+              echo "$3=https://www.virustotal.com/gui/file/$2" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::VirusTotal submission failed for $1"
+            fi
           }
-          try {
-            $headers = @{ 'x-apikey' = $env:VT_API_KEY }
-            $form = @{ file = Get-Item $env:EXE }
-            $resp = Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files' -Method Post -Headers $headers -Form $form -TimeoutSec 180
-            Write-Host "Submitted to VirusTotal (analysis id: $($resp.data.id))"
-            "url=https://www.virustotal.com/gui/file/$($env:SHA256)" >> $env:GITHUB_OUTPUT
-          } catch {
-            Write-Host "::warning::VirusTotal submission failed: $($_.Exception.Message)"
-            "url=" >> $env:GITHUB_OUTPUT
-          }
+          submit "$EXE" "$EXE_SHA" exe_url
+          submit "$DMG" "$DMG_SHA" dmg_url
 
       - name: Compose release notes
-        shell: pwsh
         env:
-          SHA256: ${{ steps.artifact.outputs.sha256 }}
-          VT_URL: ${{ steps.vt.outputs.url }}
+          EXE_SHA: ${{ steps.hash.outputs.exe_sha }}
+          DMG_SHA: ${{ steps.hash.outputs.dmg_sha }}
+          DMG_NAME: ${{ steps.hash.outputs.dmg_name }}
+          EXE_VT: ${{ steps.vt.outputs.exe_url }}
+          DMG_VT: ${{ steps.vt.outputs.dmg_url }}
         run: |
-          $body = ''
-          if (Test-Path CHANGELOG.md) {
-            $lines = Get-Content CHANGELOG.md
-            $start = -1
-            for ($i = 0; $i -lt $lines.Count; $i++) {
-              if ($lines[$i] -match ('^##\s*\[' + [regex]::Escape($env:TAG) + '\]')) { $start = $i; break }
-            }
-            if ($start -ge 0) {
-              $collected = @()
-              for ($j = $start + 1; $j -lt $lines.Count; $j++) {
-                if ($lines[$j] -match '^##\s*\[') { break }
-                $collected += $lines[$j]
-              }
-              $body = ($collected -join "`n").Trim()
-            }
-          }
-          if (-not $body) { $body = "Automated build for $($env:TAG)." }
-          $fence = '```'
-          $notes  = $body
-          $notes += "`n`n---`n`n**SHA-256** (verify before running):`n`n"
-          $notes += $fence + "`n" + $env:SHA256 + "`n" + $fence
-          $notes += "`n`nPowerShell:  Get-FileHash .\lolproxchat.exe -Algorithm SHA256`n"
-          if ($env:VT_URL) { $notes += "`n**VirusTotal scan:** $($env:VT_URL)`n" }
-          Set-Content -Path RELEASE_NOTES.md -Value $notes -Encoding utf8
-          Write-Host "---- release notes ----"
-          Get-Content RELEASE_NOTES.md
+          set -euo pipefail
+          # This version's CHANGELOG section: from its "## [vX]" heading to the next "## [".
+          body=$(awk -v tag="$TAG" '
+            index($0, "## [" tag "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+          [ -n "$body" ] || body="Automated build for $TAG."
+          {
+            printf '%s\n\n---\n\n' "$body"
+            printf '**SHA-256** (verify before running):\n\n'
+            printf 'Windows, `lolproxchat.exe`:\n\n```\n%s\n```\n\n' "$EXE_SHA"
+            printf 'macOS, `%s`:\n\n```\n%s\n```\n\n' "$DMG_NAME" "$DMG_SHA"
+            printf 'PowerShell:  Get-FileHash .\\lolproxchat.exe -Algorithm SHA256\n\n'
+            printf 'macOS Terminal:  shasum -a 256 %s\n' "$DMG_NAME"
+            if [ -n "$EXE_VT$DMG_VT" ]; then
+              printf '\n**VirusTotal scans:**\n\n'
+              if [ -n "$EXE_VT" ]; then printf -- '- Windows: %s\n' "$EXE_VT"; fi
+              if [ -n "$DMG_VT" ]; then printf -- '- macOS: %s\n' "$DMG_VT"; fi
+            fi
+          } > RELEASE_NOTES.md
+          echo "---- release notes ----"
+          cat RELEASE_NOTES.md
 
       - name: Create or update draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          EXE: ${{ steps.artifact.outputs.exe_path }}
+          EXE: ${{ steps.hash.outputs.exe }}
+          DMG: ${{ steps.hash.outputs.dmg }}
         run: |
-          $asset = "$($env:EXE)#lolproxchat.exe"
-          gh release view $env:TAG 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $asset --clobber
-            gh release edit   $env:TAG --notes-file RELEASE_NOTES.md
-          } else {
-            gh release create $env:TAG $asset --draft --title $env:TAG --notes-file RELEASE_NOTES.md --target $env:GITHUB_SHA
-          }
-          Write-Host "Draft release ready for $($env:TAG) — review and publish it in the Releases tab."
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$EXE#lolproxchat.exe" "$DMG" --clobber
+            gh release edit "$TAG" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" "$EXE#lolproxchat.exe" "$DMG" --draft --title "$TAG" \
+              --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"
+          fi
+          echo "Draft release ready for $TAG — review and publish it in the Releases tab."
