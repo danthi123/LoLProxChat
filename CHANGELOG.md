@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Format adapted from [Ke
 
 ## [Unreleased]
 
+### Added
+- **macOS (Apple Silicon) build**, contributed in [#82](https://github.com/danthi123/LoLProxChat/pull/82). Releases now carry a `.dmg` beside `lolproxchat.exe`. Needs an M1 or later Mac on macOS 13+, with League in Borderless; it asks for Microphone, Screen Recording (to read the minimap) and, only if you use push-to-talk or a mute key, Input Monitoring. It isn't notarized, so the first launch has to be allowed by hand (see the README). It lives in the menu bar and doesn't update itself. New, and far less tested than the Windows build.
+
+### Fixed
+- "Check for updates" no longer says "Up to date" when a newer version exists that this build can't install itself (the macOS build); it says the update is available and to download it from Releases.
+
 ## [v0.5.25] — 2026-11-18
 
 ### Changed

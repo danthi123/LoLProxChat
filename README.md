@@ -6,15 +6,15 @@
 
 **Proximity voice chat for League of Legends.** Hear nearby players (allies *and* enemies) with volume that scales by in-game distance — enemy voices fade in at around champion-vision range and are at full volume within laning distance.
 
-Standalone Windows desktop app built with Tauri 2 + WebView2. No Overwolf, no third-party voice service, no telemetry. Approved on the Riot Developer Portal (App ID 809090): first in June 2026, and resubmitted with the current features (Camera mode, Voice on camera) in November 2026. See [`docs/compliance.md`](docs/compliance.md).
+Standalone desktop app for Windows and macOS (Apple Silicon), built with Tauri 2. No Overwolf, no third-party voice service, no telemetry. Approved on the Riot Developer Portal (App ID 809090): first in June 2026, and resubmitted with the current features (Camera mode, Voice on camera) in November 2026. See [`docs/compliance.md`](docs/compliance.md).
 
 ---
 
 ## Install
 
-Download the latest `lolproxchat.exe` from [Releases](https://github.com/danthi123/LoLProxChat/releases/latest). Single portable executable — no installer.
+Download from [Releases](https://github.com/danthi123/LoLProxChat/releases/latest): `lolproxchat.exe` for Windows (a single portable executable, no installer), or the `.dmg` for macOS (see [macOS](#macos) below).
 
-**Requirements:**
+**Requirements (Windows):**
 
 - Windows 10 1809+ or Windows 11
 - WebView2 Runtime (ships with Windows 11; pushed via Edge on Windows 10)
@@ -31,6 +31,28 @@ Windows will show one of these on first launch (the exe isn't code-signed; this 
 
 Subsequent launches don't prompt.
 
+### macOS
+
+The macOS build is new (since v0.5.26) and has had far less testing than the Windows one. Bug reports with a debug log are especially welcome.
+
+**Requirements:** a Mac with Apple Silicon (M1 or later; Intel Macs aren't supported), macOS 13 or later, and League in **Borderless** mode.
+
+Open the `.dmg` and drag LoLProxChat into Applications. The app isn't notarized (that needs a paid Apple Developer account), so macOS blocks the first launch. Either run
+
+```bash
+xattr -dr com.apple.quarantine /Applications/LoLProxChat.app
+```
+
+or try to open it once, then allow it in **System Settings → Privacy & Security → Open Anyway**.
+
+macOS then asks for these permissions:
+
+- **Microphone**, to send your voice.
+- **Screen Recording**, to read the minimap. Without it macOS hands the app a picture of the desktop with League left out, so nobody is tracked. macOS applies the grant only after you quit and reopen the app.
+- **Input Monitoring**, only if you use push-to-talk or a mute hotkey. It is asked for the first time you set one; the app only listens for your bound keys and can't block or change any key.
+
+The app lives in the menu bar (no Dock icon); quit it from there. It doesn't update itself on macOS: when a new version is out, the panel says so, and you download it from Releases.
+
 ### Verify your download
 
 Every release body includes a SHA-256 hash. Compare it against your downloaded exe to confirm you got the official build (defends against in-transit tampering, mirror reposts, typosquatted re-uploads):
@@ -41,16 +63,19 @@ Get-FileHash lolproxchat.exe
 
 # WSL / git-bash
 sha256sum lolproxchat.exe
+
+# macOS Terminal
+shasum -a 256 LoLProxChat_*.dmg
 ```
 
-Every release exe is also submitted to [VirusTotal](https://www.virustotal.com/) during the build, and the scan link is included in the release notes — verifiable against 70+ antivirus engines before you download.
+Every release file is also submitted to [VirusTotal](https://www.virustotal.com/) during the build, and the scan link is included in the release notes — verifiable against 70+ antivirus engines before you download.
 
 ---
 
 ## Quick start
 
 1. Make sure LoL is in **Borderless** mode.
-2. Launch `lolproxchat.exe`. The panel appears in the middle of the screen showing the current lifecycle ("Waiting for League of Legends", "In champion select", etc.).
+2. Launch `lolproxchat.exe` (or LoLProxChat on macOS). The panel appears in the middle of the screen showing the current lifecycle ("Waiting for League of Legends", "In champion select", etc.).
 3. Once you load into a match, the panel jumps to the left edge of the minimap. Other players running LoLProxChat in the same match appear within a few seconds.
 4. **Always Open mic** is the default — just talk. **MIC** = self-mute, **VOL** = mute everyone, **MUTE** per row = silence a specific player.
 

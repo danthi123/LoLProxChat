@@ -125,6 +125,10 @@ const STRINGS = {
 
   'update.checking': { en: 'Checking for updates…', es: 'Buscando actualizaciones…' },
   'update.available': { en: 'Update available: v{version} — applying…', es: 'Actualización disponible: v{version} — instalando…' },
+  'update.availableManual': {
+    en: 'Update available: v{version}. Download it from the Releases page on GitHub',
+    es: 'Actualización disponible: v{version}. Descárgala desde la página de Releases en GitHub',
+  },
   'update.upToDate': { en: 'Up to date (v{version})', es: 'Ya tienes la última versión (v{version})' },
   'update.failed': { en: 'Update check failed: {error}', es: 'Error al buscar actualizaciones: {error}' },
 } as const;
