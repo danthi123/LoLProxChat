@@ -1,7 +1,7 @@
 {
-  "top1": 0.7153,
-  "top5": 0.8964,
-  "self_vs_4": 0.9589,
-  "val_samples": 878,
+  "top1": 0.7011,
+  "top5": 0.8795,
+  "self_vs_4": 0.9548,
+  "val_samples": 880,
   "num_classes": 173
 }

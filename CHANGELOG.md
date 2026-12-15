@@ -4,8 +4,13 @@ All notable changes to this project are documented here. Format adapted from [Ke
 
 ## [Unreleased]
 
+## [v0.5.26] — 2026-12-15
+
 ### Added
 - **macOS (Apple Silicon) build**, contributed in [#82](https://github.com/danthi123/LoLProxChat/pull/82). Releases now carry a `.dmg` beside `lolproxchat.exe`. Needs an M1 or later Mac on macOS 13+, with League in Borderless; it asks for Microphone, Screen Recording (to read the minimap) and, only if you use push-to-talk or a mute key, Input Monitoring. It isn't notarized, so the first launch has to be allowed by hand (see the README). It lives in the menu bar and doesn't update itself. New, and far less tested than the Windows build.
+
+### Changed
+- Champion classifier retrained on the current-patch Community Dragon icon set (game patch 16.24.1).
 
 ### Fixed
 - "Check for updates" no longer says "Up to date" when a newer version exists that this build can't install itself (the macOS build); it says the update is available and to download it from Releases.
@@ -564,7 +569,8 @@ Most of this release was contributed by a tester's friend, who reworked hearing 
 
 Initial public iteration: Overwolf → Tauri 2 migration, Supabase-stack → custom 1-container WebSocket signaling server, minimap CV pipeline (HSV color filter + blob detection + ONNX champion classifier), WebRTC P2P voice with AES-GCM encrypted position blobs computed server-side, in-app updater. See `docs/plans/` for the historical design + implementation documents from that period.
 
-[Unreleased]: https://github.com/danthi123/LoLProxChat/compare/v0.5.25...HEAD
+[Unreleased]: https://github.com/danthi123/LoLProxChat/compare/v0.5.26...HEAD
+[v0.5.26]: https://github.com/danthi123/LoLProxChat/releases/tag/v0.5.26
 [v0.5.25]: https://github.com/danthi123/LoLProxChat/releases/tag/v0.5.25
 [v0.5.7]: https://github.com/danthi123/LoLProxChat/releases/tag/v0.5.7
 [v0.5.6]: https://github.com/danthi123/LoLProxChat/releases/tag/v0.5.6
